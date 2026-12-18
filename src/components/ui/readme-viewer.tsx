@@ -6,9 +6,18 @@ import ReactMarkdown from 'react-markdown';
 import { ReadmeViewerProps } from '@/types/project';
 
 const ReadmeViewer = ({ githubUrl, readmeContent, projectTitle, onClose }: ReadmeViewerProps) => {
-    const [content, setContent] = useState<string>(readmeContent || '');
-    const [loading, setLoading] = useState(!readmeContent);
-    const [error, setError] = useState<string | null>(null);
+    const [loadedReadme, setLoadedReadme] = useState<{
+        githubUrl: string;
+        projectTitle: string;
+        content: string;
+        error: string | null;
+    } | null>(null);
+    const currentReadme = loadedReadme?.githubUrl === githubUrl && loadedReadme?.projectTitle === projectTitle
+        ? loadedReadme
+        : null;
+    const content = readmeContent || currentReadme?.content || '';
+    const loading = !readmeContent && !currentReadme;
+    const error = readmeContent ? null : currentReadme?.error ?? null;
 
     const generateFallbackContent = useCallback(() => {
         return `# ${projectTitle} Documentation
@@ -37,57 +46,52 @@ For issues and questions, please visit the GitHub repository.
     }, [projectTitle, githubUrl]);
 
     useEffect(() => {
-        if (readmeContent) {
-            setContent(readmeContent);
-            setLoading(false);
-            return;
-        }
-
-        if (!githubUrl) return;
+        if (readmeContent || !githubUrl) return;
 
         let cancelled = false;
 
-        (async () => {
-            try {
-                setLoading(true);
-                setError(null);
-
-                // Extract owner and repo from GitHub URL
-                const match = githubUrl.match(/github\.com\/([^\/]+)\/([^\/]+)/);
-                if (!match) {
-                    throw new Error('Invalid GitHub URL');
-                }
-
-                const [, owner, repo] = match;
-                const apiUrl = `https://api.github.com/repos/${owner}/${repo}/readme`;
-
-                const response = await fetch(apiUrl, {
-                    headers: {
-                        'Accept': 'application/vnd.github.v3.raw',
-                    },
-                });
-
-                if (!response.ok) {
-                    throw new Error('Failed to fetch README');
-                }
-
-                const text = await response.text();
-                if (!cancelled) setContent(text);
-            } catch (err) {
-                if (!cancelled) {
-                    setError(err instanceof Error ? err.message : 'Failed to load documentation');
-                    // Fallback content
-                    setContent(generateFallbackContent());
-                }
-            } finally {
-                if (!cancelled) setLoading(false);
+        const loadReadme = async () => {
+            // Extract owner and repo from GitHub URL
+            const match = githubUrl.match(/github\.com\/([^\/]+)\/([^\/]+)/);
+            if (!match) {
+                throw new Error('Invalid GitHub URL');
             }
-        })();
+
+            const [, owner, repo] = match;
+            const apiUrl = `https://api.github.com/repos/${owner}/${repo}/readme`;
+
+            const response = await fetch(apiUrl, {
+                headers: {
+                    'Accept': 'application/vnd.github.v3.raw',
+                },
+            });
+
+            if (!response.ok) {
+                throw new Error('Failed to fetch README');
+            }
+
+            return response.text();
+        };
+
+        loadReadme().then((text) => {
+            if (!cancelled) {
+                setLoadedReadme({ githubUrl, projectTitle, content: text, error: null });
+            }
+        }).catch((err) => {
+            if (!cancelled) {
+                setLoadedReadme({
+                    githubUrl,
+                    projectTitle,
+                    content: generateFallbackContent(),
+                    error: err instanceof Error ? err.message : 'Failed to load documentation',
+                });
+            }
+        });
 
         return () => {
             cancelled = true;
         };
-    }, [githubUrl, readmeContent, generateFallbackContent]);
+    }, [githubUrl, readmeContent, projectTitle, generateFallbackContent]);
 
 
     return (
